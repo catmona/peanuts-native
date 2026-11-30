@@ -190,6 +190,7 @@ not edited (see table above).
 | `dm/gfx/vk_android/vka_draw.c` (depth feedback loops kept in the pass, #978: `R.dloop`, `depth_writes_d` / `depth_writes`, `dloop_keep_note`; under `V.fb_loop` a draw that samples and writes depth keeps the pass open and every later depth-writing draw of the pass keeps the depth aspect in `vkCmdSetAttachmentFeedbackLoopEnableEXT`; without `V.fb_loop`, or for a depth sampler that writes only stencil, the `R.dread` split as before) + the `docs/reference/rendering.md` entry | marked (`PEANUTS` / `PEANUTS begin` / `PEANUTS end`) | could be, after device runs (upstream has the same `R.dread` split) |
 | `dm/games/0100D1B006744000/` (new: `game.tsv`, `README.md`, and the shader tables) + its row in `dm/games/README.md` | marked (`game.tsv`, the note, the row); tables allow-listed in `peanuts/upstream-unmarked.txt` | could be: Banana Native has no profile for Crash Bandicoot N. Sane Trilogy |
 | `dm/host/hle_movie.c`, `dm/games/game.py`, `dm/peanuts/profile/` (`movie_nv12_colorspace`) | marked `PEANUTS` | per-game `nv12-colorspace` override (`0` default from VUI, `1`–`5` override) so host code stays game-agnostic |
+| `dm/tools/xmod.py` (`plan`: a module's layout file keeps only its own module row and the rows of the modules its branches and pointers resolve into; every row when one resolves into none) + `dm/tools/tests/test_xmod.py`, `dm/tools/tests/test_pack_android_mods.py` (`CrossModuleKeys`), PR #1241 | marked (`PEANUTS(upstream-candidate) begin` / `end`) | **yes** - the layout file is hashed into the module's key, so a code mod module placed after main (subsdk8 under development) re-keyed main on every size change and a build with mods rewrote main again (about 105 s on Animal Crossing: New Horizons) |
 
 ## Generic host runtime-profile sites
 
@@ -268,6 +269,7 @@ per-game rows (Link's Awakening, Echoes of Wisdom) should instead move to a Pean
 `dm/games/<id>/peanuts.tsv` overlay once that mechanism lands, so upstream's own `k_locks[]` table
 stops needing a local edit at all.
 - Scheduled signed-offset jump tables through x18 ([rewriter reference](../docs/reference/rewriter.md#offset-jump-tables-with-a-distant-unsigned-guard)).
+- xmod layout rows (`dm/tools/xmod.py` `plan`, PR #1241): a module's layout file holds only the module rows its own rewrite reads, so a change in a module it has nothing to do with no longer changes its key and rewrites it.
 
 ## Round 3 (2026-11-13) — launcher support
 

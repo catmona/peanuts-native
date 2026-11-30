@@ -96,6 +96,7 @@ class Layout(unittest.TestCase):
         self.assertEqual(xmod.changed_words(a, b, 0x3000), [0x10, 0x1004, 0x2ffc])
         self.assertEqual(xmod.changed_words(a, b, 0x2000), [0x10, 0x1004])
 
+    # PEANUTS(upstream-candidate) begin: the layout rows of xmod.plan (a module's file keeps only the rows its rewrite reads)
     def test_plan_names_only_the_modules_that_take_part(self):
         lay = xmod.layout({'main': (0x1000, 0x6000), 'subsdk0': (0x1000, 0x4000), 'sdk': (0x1000, 0x4000)})
         files = xmod.plan(lay, {'main': ('sites', [0x100, 0x104], [(0x100, 'bl', 0x6040)])})
@@ -136,6 +137,7 @@ class Layout(unittest.TestCase):
         lay = xmod.layout({'main': (0x1000, 0x6000), 'subsdk6': (0x1000, 0x6000), 'subsdk8': (0x1000, 0x4000)})
         files = xmod.plan(lay, {}, {'subsdk8': [(0x2008, -0x6000 - 0x6000 + 0x100)]})
         self.assertEqual(rows(files['subsdk8']), ['main', 'subsdk8'])   # the console's order
+    # PEANUTS(upstream-candidate) end
 
 
 try:

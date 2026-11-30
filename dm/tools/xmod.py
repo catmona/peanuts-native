@@ -129,6 +129,7 @@ def resolve(lay, name, target, data=False):
     return None
 
 
+# PEANUTS(upstream-candidate) begin: a module's layout file holds only the module rows its own rewrite reads, so a trailing mod module no longer re-keys main
 def plan(lay, far, ptrs=None):
     """far = {module: (scan, sites, far_branches())} for the modules that were searched (scan: 'all', or 'sites' with the list of words searched), ptrs = {module:
     far_pointers()} for those whose relocations were → {module: the text of its layout file} for each module that has such branches or pointers or is the target of
@@ -153,6 +154,7 @@ def plan(lay, far, ptrs=None):
         # in it. A target in no module refuses the build, which every row decides: all are kept then
         need = {m} | {(resolve(lay, m, t) or (None,))[0] for _, _, t in branches} | {(resolve(lay, m, t, data=True) or (None,))[0] for _, t in ptrs.get(m, ())}
         rows = [f'module\t{n}\t{o:#x}\t{t:#x}\t{s:#x}' for n, (o, t, s) in lay.items() if None in need or n in need]
+        # PEANUTS(upstream-candidate) end
         rows.append(f'scan\t{scan}')
         if scan == 'sites': rows += [f'site\t{o:#x}' for o in sorted(sites)]
         rows += [f'{k}\t{o:#x}\t{frm}' for k, o, frm in sorted(set(incoming[m]))]

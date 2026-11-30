@@ -120,6 +120,7 @@ class ModMemoryRows(unittest.TestCase):
         self.assertFalse(pa.mod_memory_rows('0100FFFFFFFFF000'))
 
 
+# PEANUTS(upstream-candidate) begin: cross_module's keys with xmod.plan's layout rows (a trailing mod module no longer re-keys main)
 class CrossModuleKeys(unittest.TestCase):
     """cross_module's layout files and xmod_keys on small modules (test_xmod's): main branches into subsdk6, subsdk8 (after both) branches into main. A change of
     subsdk8's size leaves main's and subsdk6's keys as they were; a change of subsdk6's size, or a new branch into main, moves main's"""
@@ -153,6 +154,7 @@ class CrossModuleKeys(unittest.TestCase):
         base = self.keys()
         self.assertNotEqual(self.keys(bss6=0x6000)['main'], base['main'])   # the module it branches into
         self.assertNotEqual(self.keys(into=0x10c)['main'], base['main'])    # a new offset of main that a mod branches to (checked only when main is rewritten)
+# PEANUTS(upstream-candidate) end
 
 
 if __name__ == '__main__':
