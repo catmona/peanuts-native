@@ -42,9 +42,21 @@ public final class ModImporter {
         public final String modName;   // the folder name actually used under <modsRoot>/<titleId>/, null when !ok
         public final String kind;      // ModStore.KIND_FILES / KIND_CODE, null when !ok
         public final String replacedFolder;   // the folder of the mod this import replaced (it is also the new copy's folder), null when it was added as a new mod
-        private Result(boolean ok, String error, String modName, String kind, String replacedFolder) { this.ok = ok; this.error = error; this.modName = modName; this.kind = kind; this.replacedFolder = replacedFolder; }
-        static Result fail(String msg) { return new Result(false, msg, null, null, null); }
-        static Result ok(String name, String kind, String replacedFolder) { return new Result(true, null, name, kind, replacedFolder); }
+        public final boolean enabled;         // the mod's switch after the import: on for a new mod, as it was for a replaced one
+        private Result(boolean ok, String error, String modName, String kind, String replacedFolder, boolean enabled) { this.ok = ok; this.error = error; this.modName = modName; this.kind = kind; this.replacedFolder = replacedFolder; this.enabled = enabled; }
+        static Result fail(String msg) { return new Result(false, msg, null, null, null, false); }
+        static Result ok(String name, String kind, String replacedFolder, boolean enabled) { return new Result(true, null, name, kind, replacedFolder, enabled); }
+
+        /** The sentence the player reads at the end of the import. A code mod's build starts by itself only when the mod is on (the section builds the
+         *  code mods that are on), so a replaced mod that stays switched off says that nothing is built until it is switched on */
+        public String message() {
+            if (!ok) return error;
+            String codeNote = !ModStore.KIND_CODE.equals(kind) ? ""
+                    : enabled ? " Its code needs a build with mods, which starts by itself: the Mods section shows how far it is."
+                    : " It is switched off, so no build starts. Its code is built when you switch it on.";
+            return replacedFolder != null ? "Replaced " + modName + ". It keeps its place in the list and its switch." + codeNote
+                    : "Installed " + modName + ". It is on from the game's next start." + codeNote;
+        }
     }
 
     /** Reports copy progress for the (possibly large, GB-scale) romfs tree; {@code totalBytes} may be 0 when it could not be estimated cheaply */
@@ -154,9 +166,9 @@ public final class ModImporter {
             if (old != null) {
                 ModStore.swapIn(modsRoot, titleId, replaceFolder, dest);   // the old copy goes only now that the new one is complete
                 dest = null;   // in place: nothing below may take the mod away
-                return Result.ok(name, m.kind, replaceFolder);
+                return Result.ok(name, m.kind, replaceFolder, m.enabled);
             }
-            return Result.ok(name, m.kind, null);
+            return Result.ok(name, m.kind, null, m.enabled);
         } catch (IOException | RuntimeException e) {
             // RuntimeException too: a file name the file system does not take (InvalidPathException) or a walk that fails (UncheckedIOException) ended the
             // import's thread without a result, and the section showed "Installing a mod" until the app was closed. What was copied goes: a failed copy

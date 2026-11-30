@@ -33,12 +33,14 @@ public final class ModImporterTest {
         String replace = args.length > 4 && !args[4].equals("-") ? args[4] : null;
         boolean fail = args.length > 5 && args[5].equals("fail");   // the progress callback throws once the copy has started: an import that ends in the middle
         ModImporter.Progress progress = fail ? (done, total, name) -> { throw new IllegalStateException("boom"); } : null;
-        if (args.length > 6) {
+        boolean msg = args.length > 6 && args[6].equals("msg");   // print the sentence the player reads at the end
+        if (args.length > 6 && !msg) {
             ModStore.Mod same = ModImporter.sameNameMod(staging, modsRoot, titleId, displayName);
             System.out.println("same: " + (same == null ? "none" : same.dir.getName()));
             return;
         }
         ModImporter.Result r = ModImporter.importFrom(staging, modsRoot, titleId, displayName, null, replace, progress);
+        if (msg) { System.out.println(r.message()); return; }
         if (!r.ok) { System.out.println("error: " + r.error); return; }
         System.out.println("ok: " + r.modName + " " + r.kind + (r.replacedFolder != null ? " replaced " + r.replacedFolder : ""));
     }
@@ -276,6 +278,30 @@ public final class ModImporterTest {
         self.fresh_staging({'romfs/new.bin': b'new'})
         self.run_import('Mid', replace='Mid')
         self.assertTrue(pack.is_file())   # the importer knows nothing of packs: no sweep on a replace
+
+    # davdxpx's review of #1241: the sentence said a replaced code mod's build "starts by itself" when the mod is switched off and none starts
+    def test_replaced_code_mod_that_is_off_says_no_build_starts(self):
+        self.install_old()   # Mid is off
+        self.fresh_staging({'exefs/subsdk1': b'code'})
+        out = self.run_import('Mid', replace='Mid', extra=['msg'])
+        self.assertTrue(out.startswith('Replaced Mid. It keeps its place in the list and its switch.'), out)
+        self.assertIn('switched off, so no build starts', out)
+        self.assertNotIn('starts by itself', out)
+
+    def test_replaced_code_mod_that_is_on_says_its_build_starts(self):
+        self.install_old()   # First is on
+        self.fresh_staging({'exefs/subsdk1': b'code'})
+        out = self.run_import('First', replace='First', extra=['msg'])
+        self.assertTrue(out.startswith('Replaced First.'), out)
+        self.assertIn('which starts by itself', out)
+
+    def test_new_code_mod_says_its_build_starts_and_a_files_mod_says_nothing_of_a_build(self):
+        self.fresh_staging({'exefs/subsdk1': b'code'})
+        out = self.run_import('Coder', extra=['msg'])
+        self.assertTrue(out.startswith("Installed Coder. It is on from the game's next start."), out)
+        self.assertIn('which starts by itself', out)
+        self.fresh_staging({'romfs/a.bin': b'a'})
+        self.assertEqual(self.run_import('Plain', extra=['msg']), "Installed Plain. It is on from the game's next start.")
 
     def test_add_as_another_is_unchanged_next_to_a_same_named_mod(self):
         self.install_old()

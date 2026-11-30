@@ -158,30 +158,45 @@ public final class ModImportUi {
         }
         ModImporter.Result r = ModImporter.importFrom(staging, modsRoot, titleId, displayName, gameBuilds, replaceFolder, throttled(progress));
         if (deleteStagingAfter) ModImporter.deleteTree(staging);
-        // installed on (ModImporter); a code mod's build is started by the section that asked for the install, which shows it
-        String codeNote = ModStore.KIND_CODE.equals(r.kind) ? " Its code needs a build with mods, which starts by itself: the Mods section shows how far it is." : "";
-        String msg = !r.ok ? r.error
-                : r.replacedFolder != null ? "Replaced " + r.modName + ". It keeps its place in the list and its switch." + codeNote
-                : "Installed " + r.modName + ". It is on from the game's next start." + codeNote;
+        // the wording (Result.message) depends on the mod's switch: a code mod's build is started by the section that asked for the install, for the mods that are on
+        String msg = r.message();
         UI.post(() -> done.onDone(r.ok, msg));
     }
 
     private static final int REPLACE = 0, ADD = 1, CANCEL = 2;
 
-    /** Asks on the main thread, waits on the calling worker thread: REPLACE, ADD or CANCEL (the dialog dismissed any other way, or the screen gone, is CANCEL) */
+    /**
+     * Asks on the main thread, waits on the calling worker thread: REPLACE, ADD or CANCEL. Every way the question can end completes the future, the first one
+     * wins: a button, the dialog dismissed any other way (back), and the activity destroyed. The last matters: the launcher's activity is recreated on a
+     * dark-mode, fold or density change (not in its configChanges), its dialogs go with it without calling any listener, and the worker waited for good
+     * while the section showed the install. A tap outside does not end it: the question comes after an extraction that can take minutes.
+     */
     private static int askReplace(Activity a, String name) {
         java.util.concurrent.CompletableFuture<Integer> f = new java.util.concurrent.CompletableFuture<>();
+        android.app.Application.ActivityLifecycleCallbacks gone = new android.app.Application.ActivityLifecycleCallbacks() {
+            @Override public void onActivityDestroyed(Activity x) { if (x == a) f.complete(CANCEL); }
+            @Override public void onActivityCreated(Activity x, android.os.Bundle b) {}
+            @Override public void onActivityStarted(Activity x) {}
+            @Override public void onActivityResumed(Activity x) {}
+            @Override public void onActivityPaused(Activity x) {}
+            @Override public void onActivityStopped(Activity x) {}
+            @Override public void onActivitySaveInstanceState(Activity x, android.os.Bundle b) {}
+        };
         UI.post(() -> {
             try {
                 if (a.isFinishing() || a.isDestroyed()) { f.complete(CANCEL); return; }
-                new android.app.AlertDialog.Builder(a)
+                a.getApplication().registerActivityLifecycleCallbacks(gone);
+                f.whenComplete((v, e) -> UI.post(() -> a.getApplication().unregisterActivityLifecycleCallbacks(gone)));
+                android.app.AlertDialog d = new android.app.AlertDialog.Builder(a)
                         .setTitle("You already have " + name)
                         .setMessage("Replace it with this one, or add this one as another mod? Replacing keeps its place in the list and its switch.")
-                        .setPositiveButton("Replace " + name, (d, w) -> f.complete(REPLACE))
-                        .setNeutralButton("Add as another", (d, w) -> f.complete(ADD))
-                        .setNegativeButton("Cancel", (d, w) -> f.complete(CANCEL))
-                        .setOnCancelListener(d -> f.complete(CANCEL))
-                        .show();
+                        .setPositiveButton("Replace " + name, (x, w) -> f.complete(REPLACE))
+                        .setNeutralButton("Add as another", (x, w) -> f.complete(ADD))
+                        .setNegativeButton("Cancel", (x, w) -> f.complete(CANCEL))
+                        .setOnDismissListener(x -> f.complete(CANCEL))   // after a button's own complete: no effect then
+                        .create();
+                d.setCanceledOnTouchOutside(false);
+                d.show();
             } catch (RuntimeException e) {
                 f.complete(CANCEL);
             }
