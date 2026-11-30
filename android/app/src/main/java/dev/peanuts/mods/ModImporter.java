@@ -41,9 +41,10 @@ public final class ModImporter {
         public final String error;     // null when ok
         public final String modName;   // the folder name actually used under <modsRoot>/<titleId>/, null when !ok
         public final String kind;      // ModStore.KIND_FILES / KIND_CODE, null when !ok
-        private Result(boolean ok, String error, String modName, String kind) { this.ok = ok; this.error = error; this.modName = modName; this.kind = kind; }
-        static Result fail(String msg) { return new Result(false, msg, null, null); }
-        static Result ok(String name, String kind) { return new Result(true, null, name, kind); }
+        public final String replacedFolder;   // the folder of the mod this import replaced (it is also the new copy's folder), null when it was added as a new mod
+        private Result(boolean ok, String error, String modName, String kind, String replacedFolder) { this.ok = ok; this.error = error; this.modName = modName; this.kind = kind; this.replacedFolder = replacedFolder; }
+        static Result fail(String msg) { return new Result(false, msg, null, null, null); }
+        static Result ok(String name, String kind, String replacedFolder) { return new Result(true, null, name, kind, replacedFolder); }
     }
 
     /** Reports copy progress for the (possibly large, GB-scale) romfs tree; {@code totalBytes} may be 0 when it could not be estimated cheaply */
@@ -68,6 +69,38 @@ public final class ModImporter {
      * whose exefs/main.npdm is another game's is refused ({@link #npdmTitleId}).
      */
     public static Result importFrom(File staging, File modsRoot, String titleId, String displayName, Map<String, String> gameBuilds, Progress progress) {
+        return importFrom(staging, modsRoot, titleId, displayName, gameBuilds, null, progress);
+    }
+
+    /**
+     * The name an import would give the mod (the layout's own name, else the player's, else the folder's), null when the layout is not one this class takes
+     * (the import then says why). The name {@link #sameNameMod} looks for
+     */
+    public static String wantedName(File staging, String titleId, String displayName) {
+        Layout layout = detect(staging, titleId);
+        if (layout == null || layout.mismatchedTitleId != null) return null;
+        return preferredName(layout, staging, displayName);
+    }
+
+    private static String preferredName(Layout layout, File staging, String displayName) {
+        return layout.suggestedName != null && !layout.suggestedName.isBlank() ? layout.suggestedName
+                : displayName != null && !displayName.isBlank() ? displayName : staging.getName();
+    }
+
+    /** The installed mod of this game that an import of staging would meet by its name ({@link ModStore#findByName}), null when there is none: then it is a new mod */
+    public static ModStore.Mod sameNameMod(File staging, File modsRoot, String titleId, String displayName) {
+        String wanted = wantedName(staging, titleId, displayName);
+        return wanted == null ? null : ModStore.findByName(modsRoot, titleId, wanted);
+    }
+
+    /**
+     * Same, replacing an installed mod: replaceFolder is the folder name of the mod to replace (null: add a new mod, as above). The new copy is written
+     * beside the old one (a dot folder the list does not read, {@link ModStore#replacingDir}) and swapped in only when it is complete, so an import that fails,
+     * or a process that ends in the middle, leaves the old mod as it was. The mod keeps its folder name, its name, its place in the list and its switch; its
+     * files and kind come from the import, and so does its version (an import carries none: empty). No variant pack is touched here: the caller decides what
+     * a replaced code mod's builds need (dev.peanuts.build.ModdedBuild.invalidateVariants)
+     */
+    public static Result importFrom(File staging, File modsRoot, String titleId, String displayName, Map<String, String> gameBuilds, String replaceFolder, Progress progress) {
         if (progress == null) progress = NONE;
         File dest = null;   // the mod's folder once it is being written: taken away again when the install does not end well
         try {
@@ -84,10 +117,14 @@ public final class ModImporter {
             // The Yuzu/Eden "load" layout's wrapper folder name is the mod's real name (that is how those tools organize mods); it wins over whatever
             // the picked zip/folder was called. The Atmosphère and bare layouts carry no such embedded name, so the player's own name (from the
             // picked document, usually the zip's own filename) is all there is
-            String preferred = layout.suggestedName != null && !layout.suggestedName.isBlank() ? layout.suggestedName
-                    : displayName != null && !displayName.isBlank() ? displayName : staging.getName();
-            String name = ModStore.freeName(modsRoot, titleId, preferred);
-            File made = new File(ModStore.gameDir(modsRoot, titleId), name);
+            String preferred = preferredName(layout, staging, displayName);
+            ModStore.Mod old = null;
+            if (replaceFolder != null) {
+                for (ModStore.Mod m : ModStore.list(modsRoot, titleId)) if (m.dir.getName().equals(replaceFolder)) old = m;
+                if (old == null) return Result.fail("The mod to replace is not installed any more. Nothing was changed.");
+            }
+            String name = old != null ? old.name : ModStore.freeName(modsRoot, titleId, preferred);
+            File made = old != null ? ModStore.replacingDir(modsRoot, titleId, replaceFolder) : new File(ModStore.gameDir(modsRoot, titleId), name);
             if (!made.mkdirs()) throw new IOException("could not create " + made);
             dest = made;
             // Marked until it is complete: a process that ends in the middle of the copy (GBs, minutes) leaves a folder no list shows (it has no mod.json yet),
@@ -109,12 +146,17 @@ public final class ModImporter {
             ModStore.Mod m = new ModStore.Mod(dest);
             m.name = name;
             m.version = "";
-            m.enabled = true;   // installed on: it applies from the game's next start, and a code mod's build starts by itself (dev.peanuts.settings.ModsSection); a running game reads its mods at its start only
-            m.order = ModStore.list(modsRoot, titleId).size();
+            m.enabled = old == null || old.enabled;   // a replaced mod stays as it was switched. A new one: installed on: it applies from the game's next start, and a code mod's build starts by itself (dev.peanuts.settings.ModsSection); a running game reads its mods at its start only
+            m.order = old != null ? old.order : ModStore.list(modsRoot, titleId).size();
             m.kind = anyCode ? ModStore.KIND_CODE : ModStore.KIND_FILES;
             Files.deleteIfExists(new File(dest, ModStore.INSTALLING).toPath());   // complete: the manifest below makes it a mod
             ModStore.save(m);
-            return Result.ok(name, m.kind);
+            if (old != null) {
+                ModStore.swapIn(modsRoot, titleId, replaceFolder, dest);   // the old copy goes only now that the new one is complete
+                dest = null;   // in place: nothing below may take the mod away
+                return Result.ok(name, m.kind, replaceFolder);
+            }
+            return Result.ok(name, m.kind, null);
         } catch (IOException | RuntimeException e) {
             // RuntimeException too: a file name the file system does not take (InvalidPathException) or a walk that fails (UncheckedIOException) ended the
             // import's thread without a result, and the section showed "Installing a mod" until the app was closed. What was copied goes: a failed copy

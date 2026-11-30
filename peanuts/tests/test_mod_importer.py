@@ -1,4 +1,5 @@
 """ModImporter's layout normalizer (Atmosphere / Yuzu-Eden "load" / bare), plain-Java javac/java, same pattern as test_runtime_shader_map.py."""
+import json
 import shutil
 import subprocess
 import tempfile
@@ -29,9 +30,17 @@ public final class ModImporterTest {
         File modsRoot = new File(args[1]);
         String titleId = args[2];
         String displayName = args[3];
-        ModImporter.Result r = ModImporter.importFrom(staging, modsRoot, titleId, displayName, null);
+        String replace = args.length > 4 && !args[4].equals("-") ? args[4] : null;
+        boolean fail = args.length > 5 && args[5].equals("fail");   // the progress callback throws once the copy has started: an import that ends in the middle
+        ModImporter.Progress progress = fail ? (done, total, name) -> { throw new IllegalStateException("boom"); } : null;
+        if (args.length > 6) {
+            ModStore.Mod same = ModImporter.sameNameMod(staging, modsRoot, titleId, displayName);
+            System.out.println("same: " + (same == null ? "none" : same.dir.getName()));
+            return;
+        }
+        ModImporter.Result r = ModImporter.importFrom(staging, modsRoot, titleId, displayName, null, replace, progress);
         if (!r.ok) { System.out.println("error: " + r.error); return; }
-        System.out.println("ok: " + r.modName + " " + r.kind);
+        System.out.println("ok: " + r.modName + " " + r.kind + (r.replacedFolder != null ? " replaced " + r.replacedFolder : ""));
     }
 }
 ''');
@@ -46,9 +55,9 @@ public final class ModImporterTest {
         self.mods_root = Path(tempfile.mkdtemp(dir=self.root, prefix='mods_'))
         self.title = '0100000000000000'
 
-    def run_import(self, name='My Mod'):
+    def run_import(self, name='My Mod', replace='-', mode='normal', extra=()):
         r = subprocess.run(['java', '-cp', str(self.classes), 'dev.peanuts.mods.ModImporterTest',
-                             str(self.staging), str(self.mods_root), self.title, name],
+                             str(self.staging), str(self.mods_root), self.title, name, replace, mode, *extra],
                             check=True, capture_output=True, text=True)
         return r.stdout.strip()
 
@@ -189,6 +198,92 @@ public final class ModImporterTest {
                              str(staging2), str(self.mods_root), self.title, 'Dupe'],
                             check=True, capture_output=True, text=True)
         self.assertEqual(r.stdout.strip(), 'ok: Dupe (2) files')
+
+    # ---- replacing an installed mod of the same name ----
+    def manifest(self, folder):
+        return json.loads((self.mod_dir(folder) / 'mod.json').read_text(encoding='utf-8'))
+
+    def set_manifest(self, folder, **kv):
+        m = self.manifest(folder)
+        m.update(kv)
+        (self.mod_dir(folder) / 'mod.json').write_text(json.dumps(m), encoding='utf-8')
+
+    def fresh_staging(self, files):
+        self.staging = Path(tempfile.mkdtemp(dir=self.root, prefix='staging_'))
+        for rel, content in files.items():
+            self.write(rel, content)
+
+    def folders(self):
+        return sorted(p.name for p in self.mods_root.iterdir())
+
+    def install_old(self):
+        """Three mods; Mid is the second and switched off"""
+        for n in ('First', 'Mid', 'Last'):
+            self.fresh_staging({'romfs/old.bin': b'old'})
+            self.assertEqual(self.run_import(n), f'ok: {n} files')
+        self.set_manifest('Mid', enabled=False)
+        self.assertEqual(self.manifest('Mid')['order'], 1)
+
+    def test_same_name_mod_is_found_even_with_other_letters(self):
+        self.install_old()
+        self.fresh_staging({'romfs/new.bin': b'new'})
+        self.assertEqual(self.run_import('mid', extra=['q']), 'same: Mid')
+        self.assertEqual(self.run_import('Other', extra=['q']), 'same: none')
+
+    def test_replace_keeps_folder_order_and_switch_and_takes_new_files(self):
+        self.install_old()
+        self.fresh_staging({'romfs/new.bin': b'new', 'exefs/subsdk1': b'code'})
+        self.assertEqual(self.run_import('Mid', replace='Mid'), 'ok: Mid code replaced Mid')
+        m = self.manifest('Mid')
+        self.assertEqual((m['order'], m['enabled'], m['kind']), (1, False, 'code'))
+        self.assertTrue((self.mod_dir('Mid') / 'romfs' / 'new.bin').is_file())
+        self.assertTrue((self.mod_dir('Mid') / 'exefs' / 'subsdk1').is_file())
+        self.assertFalse((self.mod_dir('Mid') / 'romfs' / 'old.bin').exists())   # the old files are gone, not merged
+        self.assertEqual(self.folders(), ['First', 'Last', 'Mid'])   # no copy left beside
+        self.assertEqual(self.manifest('First')['order'], 0)
+        self.assertEqual(self.manifest('Last')['order'], 2)
+
+    def test_replace_takes_the_version_of_the_import(self):
+        self.install_old()
+        self.set_manifest('Mid', version='1.0')
+        self.fresh_staging({'romfs/new.bin': b'new'})
+        self.run_import('Mid', replace='Mid')
+        self.assertEqual(self.manifest('Mid').get('version', ''), '')   # an import carries no version: the old one's is not kept
+
+    def test_failed_replace_leaves_the_old_mod(self):
+        self.install_old()
+        self.fresh_staging({'romfs/new.bin': b'new'})
+        out = self.run_import('Mid', replace='Mid', mode='fail')
+        self.assertTrue(out.startswith('error: '), out)
+        self.assertTrue((self.mod_dir('Mid') / 'romfs' / 'old.bin').is_file())
+        self.assertFalse((self.mod_dir('Mid') / 'romfs' / 'new.bin').exists())
+        m = self.manifest('Mid')
+        self.assertEqual((m['order'], m['enabled']), (1, False))
+        self.assertEqual(self.folders(), ['First', 'Last', 'Mid'])   # the half-written copy is taken away
+
+    def test_replace_of_a_mod_that_is_gone_changes_nothing(self):
+        self.install_old()
+        self.fresh_staging({'romfs/new.bin': b'new'})
+        out = self.run_import('Gone', replace='Gone')
+        self.assertTrue(out.startswith('error: '), out)
+        self.assertEqual(self.folders(), ['First', 'Last', 'Mid'])
+
+    def test_replace_does_not_touch_variant_packs(self):
+        self.install_old()
+        pack = self.root / 'packs' / (self.title + '-mod-abcdef0123456789') / 'pack.tsv'
+        pack.parent.mkdir(parents=True)
+        pack.write_text('x')
+        self.fresh_staging({'romfs/new.bin': b'new'})
+        self.run_import('Mid', replace='Mid')
+        self.assertTrue(pack.is_file())   # the importer knows nothing of packs: no sweep on a replace
+
+    def test_add_as_another_is_unchanged_next_to_a_same_named_mod(self):
+        self.install_old()
+        self.fresh_staging({'romfs/new.bin': b'new'})
+        self.assertEqual(self.run_import('Mid'), 'ok: Mid (2) files')
+        self.assertTrue((self.mod_dir('Mid') / 'romfs' / 'old.bin').is_file())
+        self.assertEqual(self.manifest('Mid (2)')['order'], 3)
+        self.assertTrue(self.manifest('Mid (2)')['enabled'])
 
 
 if __name__ == '__main__':

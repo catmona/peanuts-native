@@ -72,7 +72,7 @@ public final class ModImportUi {
             try { problem = ModImporter.freeSpaceProblem(staging, modsRoot); } catch (RuntimeException e) { problem = "Could not read that folder: " + e; }   // always an end: the section waits for done
             final String fproblem = problem;
             if (fproblem != null) { UI.post(() -> done.onDone(false, fproblem)); return; }
-            doImport(staging, modsRoot, titleId, displayName, gameBuilds, false, progress, done);
+            doImport(a, staging, modsRoot, titleId, displayName, gameBuilds, false, progress, done);
         }, "peanuts-mod-import").start();
     }
 
@@ -116,7 +116,7 @@ public final class ModImportUi {
                     ModImporter.Progress p = throttled(progress);
                     ModImporter.extractZip(in, staging, zipFile.length(), (done2, total, name) -> p.onProgress(Math.min(read[0], total), total, name));
                 }
-                doImport(staging, modsRoot, titleId, displayName, gameBuilds, true, progress, done);
+                doImport(a, staging, modsRoot, titleId, displayName, gameBuilds, true, progress, done);
             } catch (IOException | RuntimeException e) {
                 // RuntimeException: ZipInputStream throws IllegalArgumentException at an entry whose name is not UTF-8 (a zip made on Windows with names in
                 // another code page); uncaught it ended this thread without an end, and the section showed "Installing a mod" until the app was closed
@@ -140,14 +140,53 @@ public final class ModImportUi {
         return "This zip may need more space to extract than is free on this device. Free up space, or import a smaller mod.";
     }
 
-    /** Already off the UI thread (called from {@code importFolder}'s or {@code extractAndImport}'s own worker thread): the import itself, plus the
-     *  staging cleanup and the result callback, so every import path reports the same "Installed <name>" / "<error>" wording */
-    private static void doImport(File staging, File modsRoot, String titleId, String displayName, Map<String, String> gameBuilds, boolean deleteStagingAfter, ProgressUi progress, Callback done) {
-        ModImporter.Result r = ModImporter.importFrom(staging, modsRoot, titleId, displayName, gameBuilds, throttled(progress));
+    /** Already off the UI thread (called from {@code importFolder}'s or {@code extractAndImport}'s own worker thread): when the game already has a mod of the
+     *  same name the player is asked whether the import replaces it or is added as another mod; then the import itself, plus the staging cleanup and
+     *  the result callback, so every import path reports the same "Installed <name>" / "Replaced <name>" / "<error>" wording */
+    private static void doImport(Activity a, File staging, File modsRoot, String titleId, String displayName, Map<String, String> gameBuilds, boolean deleteStagingAfter, ProgressUi progress, Callback done) {
+        String replaceFolder = null;
+        ModStore.Mod same = null;
+        try { same = ModImporter.sameNameMod(staging, modsRoot, titleId, displayName); } catch (RuntimeException e) { /* the import below says what is wrong with the folder */ }
+        if (same != null) {
+            int choice = askReplace(a, same.name);
+            if (choice == CANCEL) {
+                if (deleteStagingAfter) ModImporter.deleteTree(staging);
+                UI.post(() -> done.onDone(false, "Install cancelled. Nothing was changed."));
+                return;
+            }
+            if (choice == REPLACE) replaceFolder = same.dir.getName();
+        }
+        ModImporter.Result r = ModImporter.importFrom(staging, modsRoot, titleId, displayName, gameBuilds, replaceFolder, throttled(progress));
         if (deleteStagingAfter) ModImporter.deleteTree(staging);
         // installed on (ModImporter); a code mod's build is started by the section that asked for the install, which shows it
-        UI.post(() -> done.onDone(r.ok, r.ok ? "Installed " + r.modName + ". It is on from the game's next start."
-                + (ModStore.KIND_CODE.equals(r.kind) ? " Its code needs a build with mods, which starts by itself: the Mods section shows how far it is." : "") : r.error));
+        String codeNote = ModStore.KIND_CODE.equals(r.kind) ? " Its code needs a build with mods, which starts by itself: the Mods section shows how far it is." : "";
+        String msg = !r.ok ? r.error
+                : r.replacedFolder != null ? "Replaced " + r.modName + ". It keeps its place in the list and its switch." + codeNote
+                : "Installed " + r.modName + ". It is on from the game's next start." + codeNote;
+        UI.post(() -> done.onDone(r.ok, msg));
+    }
+
+    private static final int REPLACE = 0, ADD = 1, CANCEL = 2;
+
+    /** Asks on the main thread, waits on the calling worker thread: REPLACE, ADD or CANCEL (the dialog dismissed any other way, or the screen gone, is CANCEL) */
+    private static int askReplace(Activity a, String name) {
+        java.util.concurrent.CompletableFuture<Integer> f = new java.util.concurrent.CompletableFuture<>();
+        UI.post(() -> {
+            try {
+                if (a.isFinishing() || a.isDestroyed()) { f.complete(CANCEL); return; }
+                new android.app.AlertDialog.Builder(a)
+                        .setTitle("You already have " + name)
+                        .setMessage("Replace it with this one, or add this one as another mod? Replacing keeps its place in the list and its switch.")
+                        .setPositiveButton("Replace " + name, (d, w) -> f.complete(REPLACE))
+                        .setNeutralButton("Add as another", (d, w) -> f.complete(ADD))
+                        .setNegativeButton("Cancel", (d, w) -> f.complete(CANCEL))
+                        .setOnCancelListener(d -> f.complete(CANCEL))
+                        .show();
+            } catch (RuntimeException e) {
+                f.complete(CANCEL);
+            }
+        });
+        try { return f.get(); } catch (InterruptedException | java.util.concurrent.ExecutionException e) { return CANCEL; }
     }
 
     public interface ProgressUi { void onProgress(long bytesDone, long total, String currentFile); }

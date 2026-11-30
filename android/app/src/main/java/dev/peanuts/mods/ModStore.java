@@ -137,6 +137,37 @@ public final class ModStore {
 
     private static final String DELETING = ".deleting-";
 
+    /** The prefix of the folder a replacing import writes its new copy into, beside the mod it replaces ({@link #replacingDir}) */
+    private static final String REPLACING = ".replacing-";
+
+    /** A new folder name for the copy that will replace mod modFolderName: a dot name, which {@link #list} does not read and {@link #sweepDeleted} removes when it was left */
+    static File replacingDir(File modsRoot, String titleId, String modFolderName) {
+        return new File(gameDir(modsRoot, titleId), REPLACING + modFolderName + "-" + System.currentTimeMillis());
+    }
+
+    /**
+     * Puts the complete copy fresh (from {@link #replacingDir}) in the place of mod modFolderName: the old folder is renamed to a ".deleting-" one first (the
+     * list and the game do not read it), the new one takes its name, and only then the old files are deleted. When the new one cannot take the place the old
+     * one is put back, and the mod is as it was. Two renames: the mod is missing from the list for the time between them, nothing more
+     */
+    static void swapIn(File modsRoot, String titleId, String modFolderName, File fresh) throws IOException {
+        File root = gameDir(modsRoot, titleId), cur = new File(root, modFolderName);
+        File trash = new File(root, DELETING + modFolderName + "-" + System.currentTimeMillis());
+        if (!cur.renameTo(trash)) throw new IOException("could not move the old copy of " + modFolderName + " aside");
+        if (!fresh.renameTo(cur)) {
+            boolean back = trash.renameTo(cur);
+            throw new IOException("could not put the new copy of " + modFolderName + " in place" + (back ? "" : " (and the old one is in " + trash.getName() + ")"));
+        }
+        deleteQuietly(trash);
+    }
+
+    /** The installed mod of this game that a mod called wanted would be added beside: its name, or the folder name wanted would get (as {@link #freeName} makes it), same letters in any case; null: none */
+    public static Mod findByName(File modsRoot, String titleId, String wanted) {
+        String w = wanted == null ? "" : wanted.trim(), folder = sanitizeName(wanted);
+        for (Mod m : list(modsRoot, titleId)) if (m.name.equalsIgnoreCase(w) || m.dir.getName().equalsIgnoreCase(folder)) return m;
+        return null;
+    }
+
     /** The file a mod's folder holds while the mod is being installed (ModImporter.importFrom writes it first and takes it out before the manifest goes in):
      *  a folder with it is an install that did not end, by an error or by the end of the process */
     static final String INSTALLING = ".installing";
@@ -145,7 +176,7 @@ public final class ModStore {
      *  Not to be started while a mod is being installed in this folder: its folder is such a leftover until it is complete */
     public static void sweepDeleted(File modsRoot, String titleId) {
         File[] kids = gameDir(modsRoot, titleId).listFiles();
-        if (kids != null) for (File k : kids) if (k.isDirectory() && (k.getName().startsWith(DELETING) || new File(k, INSTALLING).isFile())) deleteQuietly(k);
+        if (kids != null) for (File k : kids) if (k.isDirectory() && (k.getName().startsWith(DELETING) || k.getName().startsWith(REPLACING) || new File(k, INSTALLING).isFile())) deleteQuietly(k);
     }
 
     /** A folder and all in it, as far as that goes; what stays is for the next sweep */
