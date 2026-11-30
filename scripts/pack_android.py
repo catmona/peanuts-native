@@ -509,8 +509,8 @@ def cross_module(mods, srcs, supplied, patched, out):
     """A build with code mods: the branches that go straight from one module into another (dm/tools/xmod.py), searched in every module a mod supplies (supplied: all
     of its code) and in the words a patch changed in one of the game's (patched: {module: those offsets}). → {module: its layout file}, written to
     out/.mod-src/<module>/<module>.xmod-layout for each module that has such branches or is the target of one: rewrite() passes it to patch_nso.py (--xmod),
-    which lists the branches in <module>.xmod.tsv for the loader, and hashes it into that module's key, so a change of any module's size or of the branches
-    rewrites it. A module that takes no part is rewritten as in a build without mods and gets its usual key; a table an earlier build left for it is removed
+    which lists the branches in <module>.xmod.tsv for the loader, and hashes it into that module's key, so a change of the size of this module or of one it branches or points into, or of the branches,
+    rewrites it (not one of a module it has nothing to do with: xmod.plan keeps only their rows). A module that takes no part is rewritten as in a build without mods and gets its usual key; a table an earlier build left for it is removed
     (the loader would apply it)."""
     sys.path.insert(0, str(REPO / 'dm/tools'))
     import nso, xmod

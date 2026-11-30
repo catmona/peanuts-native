@@ -100,10 +100,42 @@ class Layout(unittest.TestCase):
         lay = xmod.layout({'main': (0x1000, 0x6000), 'subsdk0': (0x1000, 0x4000), 'sdk': (0x1000, 0x4000)})
         files = xmod.plan(lay, {'main': ('sites', [0x100, 0x104], [(0x100, 'bl', 0x6040)])})
         self.assertEqual(sorted(files), ['main', 'subsdk0'])
-        self.assertEqual(files['main'].splitlines(), ['module\tmain\t0x0\t0x1000\t0x6000', 'module\tsubsdk0\t0x6000\t0x1000\t0x4000', 'module\tsdk\t0xa000\t0x1000\t0x4000',
+        self.assertEqual(files['main'].splitlines(), ['module\tmain\t0x0\t0x1000\t0x6000', 'module\tsubsdk0\t0x6000\t0x1000\t0x4000',   # not sdk's row: nothing of main goes there
                                                       'scan\tsites', 'site\t0x100', 'site\t0x104'])
-        self.assertEqual(files['subsdk0'].splitlines()[3:], ['scan\tsites', 'in\t0x40\tmain'])
+        self.assertEqual(files['subsdk0'].splitlines()[1:], ['scan\tsites', 'in\t0x40\tmain'])
         self.assertEqual(xmod.plan(lay, {'main': ('sites', [0x100], [])}), {})
+
+    def test_a_modules_layout_holds_only_the_rows_its_rewrite_reads(self):
+        """main branches into subsdk6 and subsdk8 branches into main: a change of subsdk8 (placed after everything main goes to) leaves main's file as it was; a change
+        of the module main goes to, of one before it (which moves it), or of what comes into main, does not"""
+        def plan(sub8=(0x1000, 0x4000), sub6=(0x1000, 0x6000), extra=None, into=0x108, far_main=0x6000 + 0x40):
+            heads = {'main': (0x1000, 0x6000), 'subsdk6': sub6, 'subsdk8': sub8}
+            heads.update(extra or {})
+            lay = xmod.layout(heads)
+            far = {'main': ('sites', [0x100], [(0x100, 'bl', far_main)]), 'subsdk8': ('all', [], [(0x40, 'b', -lay['subsdk8'][0] + into)])}
+            return xmod.plan(lay, far)
+        rows = lambda text: [r.split('\t')[1] for r in text.splitlines() if r.startswith('module')]
+        base = plan()
+        self.assertEqual(sorted(base), ['main', 'subsdk6', 'subsdk8'])
+        self.assertEqual(rows(base['main']), ['main', 'subsdk6'])   # no subsdk8 row
+        self.assertIn('in\t0x108\tsubsdk8', base['main'].splitlines())
+        # the trailing module's text length and size: its own file moves, main's and subsdk6's do not
+        for sub8 in ((0x1800, 0x4000), (0x1000, 0x5000), (0x2000, 0x9000)):
+            other = plan(sub8)
+            self.assertEqual(other['main'], base['main']); self.assertEqual(other['subsdk6'], base['subsdk6'])
+            self.assertNotEqual(other['subsdk8'], base['subsdk8'])
+        # what main depends on: the module it branches into (its size, its text length), a module that moves it, where the incoming branches land
+        self.assertNotEqual(plan(sub6=(0x1000, 0x7000))['main'], base['main'])
+        self.assertNotEqual(plan(sub6=(0x1800, 0x6000))['main'], base['main'])
+        self.assertNotEqual(plan(extra={'subsdk0': (0x1000, 0x2000)})['main'], base['main'])
+        self.assertNotEqual(plan(into=0x10c)['main'], base['main'])
+        self.assertEqual(plan(far_main=0x6000 + 0x44)['main'], base['main'])   # where in subsdk6 it lands is in main's own bytes, which its key has
+        # a branch that lands in no module's code: every row is kept, as the rewrite refuses the build by what all of them say
+        self.assertEqual(rows(plan(far_main=0x6000 + 0x1800)['main']), ['main', 'subsdk6', 'subsdk8'])
+        # a pointer into a module's data names that module's row too
+        lay = xmod.layout({'main': (0x1000, 0x6000), 'subsdk6': (0x1000, 0x6000), 'subsdk8': (0x1000, 0x4000)})
+        files = xmod.plan(lay, {}, {'subsdk8': [(0x2008, -0x6000 - 0x6000 + 0x100)]})
+        self.assertEqual(rows(files['subsdk8']), ['main', 'subsdk8'])   # the console's order
 
 
 try:

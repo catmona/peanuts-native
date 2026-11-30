@@ -120,5 +120,40 @@ class ModMemoryRows(unittest.TestCase):
         self.assertFalse(pa.mod_memory_rows('0100FFFFFFFFF000'))
 
 
+class CrossModuleKeys(unittest.TestCase):
+    """cross_module's layout files and xmod_keys on small modules (test_xmod's): main branches into subsdk6, subsdk8 (after both) branches into main. A change of
+    subsdk8's size leaves main's and subsdk6's keys as they were; a change of subsdk6's size, or a new branch into main, moves main's"""
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp()); self.addCleanup(__import__('shutil').rmtree, self.d, True)
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import test_xmod as tx
+        self.tx = tx
+
+    def keys(self, bss8=0x3000, bss6=0x3000, into=0x108):
+        tx, d = self.tx, self.d
+        code = {'main': {0x100: tx.branch(0x100, 0x6000 + 0x200, True)},
+                'subsdk6': {0x200: tx.RET},
+                'subsdk8': {0x40: tx.branch(0x40, -0xc000 + into)}}
+        bss = {'main': 0x3000, 'subsdk6': bss6, 'subsdk8': bss8}
+        srcs = {}
+        for m in code:
+            srcs[m] = d / f'{m}.nso'; srcs[m].write_bytes(tx.module(code[m], bss=bss[m]))
+        out = d / 'out'; out.mkdir(exist_ok=True)
+        files = pa.cross_module(['main', 'subsdk6', 'subsdk8'], srcs, {'subsdk6', 'subsdk8'}, {'main': [0x100]}, out)
+        return {m: pa.xmod_keys(['k'], f)[0] for m, f in files.items()}
+
+    def test_a_trailing_module_does_not_rekey_main(self):
+        base = self.keys()
+        self.assertEqual(sorted(base), ['main', 'subsdk6', 'subsdk8'])
+        later = self.keys(bss8=0x9000)   # subsdk8's size, which every module's layout file held
+        self.assertEqual((later['main'], later['subsdk6']), (base['main'], base['subsdk6']))
+        self.assertNotEqual(later['subsdk8'], base['subsdk8'])
+
+    def test_what_main_depends_on_rekeys_it(self):
+        base = self.keys()
+        self.assertNotEqual(self.keys(bss6=0x6000)['main'], base['main'])   # the module it branches into
+        self.assertNotEqual(self.keys(into=0x10c)['main'], base['main'])    # a new offset of main that a mod branches to (checked only when main is rewritten)
+
+
 if __name__ == '__main__':
     unittest.main()

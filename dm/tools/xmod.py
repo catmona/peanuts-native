@@ -132,7 +132,7 @@ def resolve(lay, name, target, data=False):
 def plan(lay, far, ptrs=None):
     """far = {module: (scan, sites, far_branches())} for the modules that were searched (scan: 'all', or 'sites' with the list of words searched), ptrs = {module:
     far_pointers()} for those whose relocations were → {module: the text of its layout file} for each module that has such branches or pointers or is the target of
-    one. The rows are patch_nso.py's (its "Cross-module branches"): every module's place, where to search, and the offsets other modules branch (in) or point
+    one. The rows are patch_nso.py's (its "Cross-module branches"): the place of the module itself and of those its branches and pointers go to (every module's when one goes to none), where to search, and the offsets other modules branch (in) or point
     (inptr) to"""
     ptrs = ptrs or {}
     incoming = {m: [] for m in lay}
@@ -148,7 +148,11 @@ def plan(lay, far, ptrs=None):
     for m in lay:
         scan, sites, branches = far.get(m, ('sites', [], []))
         if not branches and not ptrs.get(m) and not incoming[m]: continue
-        rows = [f'module\t{n}\t{o:#x}\t{t:#x}\t{s:#x}' for n, (o, t, s) in lay.items()]
+        # the module rows m's rewrite reads (patch_nso.py xmod_table): its own, and those of the modules its branches and pointers resolve into (their place names the
+        # module and the offset in it). Another module cannot change what is written: the modules do not overlap, so a target in a module whose row is unchanged stays
+        # in it. A target in no module refuses the build, which every row decides: all are kept then
+        need = {m} | {(resolve(lay, m, t) or (None,))[0] for _, _, t in branches} | {(resolve(lay, m, t, data=True) or (None,))[0] for _, t in ptrs.get(m, ())}
+        rows = [f'module\t{n}\t{o:#x}\t{t:#x}\t{s:#x}' for n, (o, t, s) in lay.items() if None in need or n in need]
         rows.append(f'scan\t{scan}')
         if scan == 'sites': rows += [f'site\t{o:#x}' for o in sorted(sites)]
         rows += [f'{k}\t{o:#x}\t{frm}' for k, o, frm in sorted(set(incoming[m]))]
