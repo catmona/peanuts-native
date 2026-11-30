@@ -96,6 +96,36 @@ class ModInputsTest(unittest.TestCase):
         self.rewrite(self.mod / 'exefs' / 'main', b'MAIN-1' * 100)   # newer time, same bytes
         self.assertEqual(self.java('problem', str(self.pack)), 'READY')
 
+    def record_row(self, path):
+        for line in (self.pack / '.mod-inputs.tsv').read_text().splitlines():
+            c = line.split('	')
+            if c[0] == 'file' and c[1] == str(path): return c
+        self.fail(f'no row for {path}')
+
+    def test_same_bytes_copied_over_take_the_new_time_into_the_record(self):
+        # davdxpx's review of #1241: the record kept the old time, so every start and every Mods row hashed the file again
+        self.built()
+        main = self.mod / 'exefs' / 'main'
+        before = self.record_row(main)
+        self.rewrite(main, b'MAIN-1' * 100)   # newer time, same bytes
+        self.assertEqual(self.java('problem', str(self.pack)), 'READY')
+        after = self.record_row(main)
+        self.assertEqual(after[3], str(main.stat().st_mtime_ns // 1_000_000))   # File.lastModified: ms
+        self.assertNotEqual(after[3], before[3])
+        self.assertEqual((after[2], after[4]), (before[2], before[4]))   # size and hash as they were
+        self.assertEqual(sorted(p.name for p in self.pack.iterdir() if p.name.startswith('.mod-inputs')), ['.mod-inputs.tsv'])   # no temp file left
+        self.assertEqual(self.java('problem', str(self.pack)), 'READY')
+        self.rewrite(main, b'MAIN-2' * 100)   # a real change after the refresh is still found
+        self.assertEqual(self.java('problem', str(self.pack)), 'a mod changed since its build: Lumi (exefs/main)')
+
+    def test_a_changed_file_leaves_the_record_as_it_was(self):
+        self.built()
+        rec = (self.pack / '.mod-inputs.tsv').read_text()
+        self.rewrite(self.mod / 'exefs' / 'main', b'MAIN-1' * 100)   # same bytes: would be refreshed
+        self.rewrite(self.mod / 'exefs_patches' / 'set1' / 'abc.ips', b'PATCH-2')   # but this one changed: the variant builds again and writes its own record
+        self.assertNotEqual(self.java('problem', str(self.pack)), 'READY')
+        self.assertEqual((self.pack / '.mod-inputs.tsv').read_text(), rec)
+
     def test_changed_exefs_patches_file_is_not_ready(self):
         self.built()
         self.rewrite(self.mod / 'exefs_patches' / 'set1' / 'abc.ips', b'PATCH-22')

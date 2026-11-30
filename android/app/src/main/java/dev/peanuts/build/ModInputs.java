@@ -22,8 +22,8 @@ import java.util.TreeMap;
  * <p>What is recorded: every file under each mod's {@code exefs/} and {@code exefs_patches/} (the two places the rewrite step reads: {@code --mod-exefs} and
  * {@code --mod-patches}, from the build's own extra arguments), by path, size, time and SHA-256. {@code romfs/} and {@code cheats/} are not: they are read
  * at each start. The check ({@link #changed}) lists the same folders again and compares size and time; a file whose time or size differs is hashed, and only a
- * different hash counts (a copy of the same bytes does not cause a build). Cost at a start: a listing and a stat per file, a hash only for a file that looks
- * touched. A pack without the record (built before this existed) is not checked: it works as before. Plain Java, tested on the JVM alone.
+ * different hash counts (a copy of the same bytes does not cause a build). A file that hashed the same gets its new time in the record, so it is hashed once,
+ * not at every check. Cost at a start: a listing and a stat per file, a hash only for a file that looks touched. A pack without the record (built before this existed) is not checked: it works as before. Plain Java, tested on the JVM alone.
  */
 public final class ModInputs {
     private ModInputs() {}
@@ -102,31 +102,56 @@ public final class ModInputs {
         if (lines.isEmpty() || !lines.get(0).equals("format\t1")) return null;
         Map<File, Map<String, String[]>> byRoot = new LinkedHashMap<>();
         Map<String, String[]> cur = null;
-        for (String line : lines) {
+        for (int i = 0; i < lines.size(); i++) {
+            String line = lines.get(i);
             String[] c = line.split("\t", -1);
             if (c[0].equals("root") && c.length == 2) byRoot.put(new File(c[1]), cur = new TreeMap<>());
-            else if (c[0].equals("file") && c.length == 5 && cur != null) cur.put(c[1], new String[] {c[2], c[3], c[4]});
+            else if (c[0].equals("file") && c.length == 5 && cur != null) cur.put(c[1], new String[] {c[2], c[3], c[4], String.valueOf(i)});
             else if (!c[0].equals("format") && !line.isEmpty()) return null;   // not a record of this version
         }
+        boolean retimed = false;
         try {
             for (Map.Entry<File, Map<String, String[]>> e : byRoot.entrySet()) {
                 File root = e.getKey();
                 Map<String, String[]> was = new TreeMap<>(e.getValue());
                 for (File f : files(root)) {
                     String[] w = was.remove(f.getPath());
-                    if (w == null || !same(f, w)) return where(root, f);
+                    int s = w == null ? DIFFERENT : same(f, w);
+                    if (s == DIFFERENT) return where(root, f);
+                    if (s == SAME_BYTES) {   // the record takes the file's new time, so the next check does not hash it again
+                        lines.set(Integer.parseInt(w[3]), "file\t" + f.getPath() + '\t' + w[0] + '\t' + f.lastModified() + '\t' + w[2]);
+                        retimed = true;
+                    }
                 }
                 if (!was.isEmpty()) return where(root, new File(was.keySet().iterator().next()));
             }
         } catch (IOException | RuntimeException ex) {
             return null;   // unreadable now: the start will say so itself
         }
+        if (retimed) rewrite(rec, lines);
         return null;
     }
 
-    private static boolean same(File f, String[] w) throws IOException {
-        if (String.valueOf(f.length()).equals(w[0]) && String.valueOf(f.lastModified()).equals(w[1])) return true;
-        return String.valueOf(f.length()).equals(w[0]) && sha256(f).equals(w[2]);   // touched or copied over with the same bytes
+    private static final int SAME = 0, SAME_BYTES = 1, DIFFERENT = 2;
+
+    /** SAME: size and time as recorded. SAME_BYTES: the time differs but the bytes hash the same (touched, or copied over with the same bytes). DIFFERENT */
+    private static int same(File f, String[] w) throws IOException {
+        if (!String.valueOf(f.length()).equals(w[0])) return DIFFERENT;
+        if (String.valueOf(f.lastModified()).equals(w[1])) return SAME;
+        return sha256(f).equals(w[2]) ? SAME_BYTES : DIFFERENT;
+    }
+
+    /** The record with its new times, written beside it and moved over it, so that a check reading it at the same time sees the old or the new record whole.
+     *  Quiet when it cannot be: the next check hashes the file again, as before */
+    private static void rewrite(File rec, List<String> lines) {
+        java.nio.file.Path tmp = null;
+        try {
+            tmp = Files.createTempFile(rec.getParentFile().toPath(), RECORD, ".tmp");   // its own name: two checks at once do not write into one file
+            Files.write(tmp, (String.join("\n", lines) + "\n").getBytes(StandardCharsets.UTF_8));
+            Files.move(tmp, rec.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException | RuntimeException e) {
+            try { if (tmp != null) Files.deleteIfExists(tmp); } catch (IOException ignored) { /* left for the next write */ }
+        }
     }
 
     /** {@code <mod folder> (<exefs/...>)}: the mod folder's name, and the file's path inside the mod */
