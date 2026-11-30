@@ -51,7 +51,7 @@ class WaitTextTest(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory(prefix='mod_play_gate_')
         d = Path(cls.tmp.name)
         (d / 'Driver.java').write_text(DRIVER)
-        subprocess.run(['javac', '-d', str(d), str(MOD_STORE), str(MOD_BUILD), str(MODDED_BUILD), str(d / 'Driver.java')], check=True, capture_output=True, text=True)
+        subprocess.run(['javac', '-d', str(d), str(MOD_STORE), str(MOD_BUILD), str(MODDED_BUILD), str(MODDED_BUILD.with_name('ModInputs.java')), str(d / 'Driver.java')], check=True, capture_output=True, text=True)
         cls.lines = subprocess.run(['java', '-cp', str(d), 'Driver'], check=True, capture_output=True, text=True).stdout.splitlines()
 
     @classmethod

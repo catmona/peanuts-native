@@ -113,6 +113,7 @@ public final class ModBuildService extends Service {
             Prepare p = new Prepare(this);
             prepare = p;
             File pack;
+            String inputs = ModInputs.take(r.modArgs);   // the mods' code as the build begins: a mod changed during it is noticed after it (ModdedBuild.variantProblem)
             try {
                 pack = p.runModded(r.dump, r.titleId, r.workDir, r.packDir, r.modArgs, normalShaders, (pct, detail) -> progress(pct, detail));
             } finally {
@@ -120,6 +121,7 @@ public final class ModBuildService extends Service {
             }
             ok = true;
             try { Kits.keep(this, r.titleId, pack); } catch (java.io.IOException e) { BuildLogShare.line(this, r.titleId, "build kit: its play files were not kept in the pack (" + e.getMessage() + ")"); }
+            ModInputs.write(pack, inputs);
             ModdedBuild.markVariant(pack, r.variantId);   // known as a variant wherever it lies: never taken for the game's own pack (ModdedBuild.isVariantPack)
             message = name + " is ready to play with mods.";
             BuildLogShare.line(this, r.titleId, "mods: the build is " + pack);

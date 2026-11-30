@@ -111,7 +111,7 @@ public final class ModdedBuildTest {
     }
 }
 ''')
-        subprocess.run(['javac', '-d', str(cls.classes), str(MOD_STORE), str(MOD_BUILD), str(MODDED_BUILD), str(runner)],
+        subprocess.run(['javac', '-d', str(cls.classes), str(MOD_STORE), str(MOD_BUILD), str(MODDED_BUILD), str(MODDED_BUILD.with_name('ModInputs.java')), str(runner)],
                         check=True, capture_output=True, text=True)
 
     @classmethod
