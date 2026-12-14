@@ -164,7 +164,7 @@ public final class ModdedBuild {
      * with mods that was stopped or failed part way (scripts/pack_android.py takes a module's key away before it rewrites it and writes it last; the pack.tsv
      * of the build before stays). The launcher refuses such a pack with "The pack cannot start this game" and offers Prepare again, which makes the normal
      * build and never this one: the game did not start at all until its mods were turned off. A start with the normal pack that says the mods are not built
-     * is the answer for it too. One small file and two names per module, at each start.
+     * is the answer for it too. Last: a mod's exefs or exefs_patches changed since the build ({@link ModInputs}). One small file and two names per module, and a stat per file of the mods' code, at each start.
      */
     public static String variantProblem(File variantPack) {
         if (!new File(variantPack, "pack.tsv").isFile()) return NOT_BUILT;
@@ -172,7 +172,8 @@ public final class ModdedBuild {
         if (modules == null || modules.isEmpty()) return "its build is not complete";
         for (String m : modules)
             if (!new File(variantPack, m + ".patched.bin").isFile() || !new File(variantPack, m + ".android.key").isFile()) return "its build did not finish: " + m;
-        return null;
+        String mod = ModInputs.changed(variantPack);   // a mod updated in place since the build: the id does not say, the files do (a pack built before the record is not checked)
+        return mod == null ? null : "a mod changed since its build: " + mod;
     }
 
     /**
