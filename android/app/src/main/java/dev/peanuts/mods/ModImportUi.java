@@ -179,8 +179,10 @@ public final class ModImportUi {
         return "This zip may need more space to extract than is free on this device. Free up space, or import a smaller mod.";
     }
 
-    /** Already off the UI thread (called from {@code importFolder}'s or {@code extractAndImport}'s own worker thread): the import itself, plus the
-     *  staging cleanup and the result callback, so every import path reports the same "Installed <name>" / "<error>" wording */
+    /** Already off the UI thread (called from {@code importFolder}'s or {@code extractAndImport}'s own worker thread): when the game already has a mod of the
+     *  same name and no mod kit decides what becomes of it (PortInstall.merge), the player is asked whether the import replaces it or is added as another mod;
+     *  then the import itself, plus the staging cleanup and the result callback, so every import path reports the same "Installed <name>" / "Replaced <name>" /
+     *  "<error>" wording */
     private static void doImport(Activity a, File staging, ModPort kit, File modsRoot, String titleId, String displayName, Map<String, String> gameBuilds, ModPort.GameFiles gameFiles, boolean deleteStagingAfter, ProgressUi progress, Callback done) {
         ModPort port = kit;   // a zip's, got before it was extracted
         ModImporter.Result r = null;
@@ -191,8 +193,29 @@ public final class ModImportUi {
             if (kitMod != null) port = dev.peanuts.ui.ModKitGet.port(a, kitMod, s -> UI.post(() -> progress.onProgress(0, 0, s)));
             else if (root != null) r = converted(a, titleId, root);
         } catch (dev.peanuts.ui.ModKitGet.NoKit e) { r = ModImporter.Result.fail(e.getMessage()); }
-        if (r == null) r = ModImporter.importFrom(staging, modsRoot, titleId, displayName, gameBuilds, port == null ? null : java.util.Collections.singletonList(port), gameFiles, throttled(progress));
+        String replaceFolder = null;
+        if (r == null && port == null) {   // a mod kit's mod: the one added before gives way to it below (PortInstall.merge), no question
+            ModStore.Mod same = null;
+            try { same = ModImporter.sameNameMod(staging, modsRoot, titleId, displayName); } catch (RuntimeException e) { /* the import below says what is wrong with the folder */ }
+            if (same != null) {
+                int choice = askReplace(a, same.name);
+                if (choice == CANCEL) {
+                    if (deleteStagingAfter) ModImporter.deleteTree(staging);
+                    UI.post(() -> done.onDone(false, "Install cancelled. Nothing was changed."));
+                    return;
+                }
+                if (choice == REPLACE) replaceFolder = same.dir.getName();
+            }
+        }
+        if (r == null) r = ModImporter.importFrom(staging, modsRoot, titleId, displayName, gameBuilds, port == null ? null : java.util.Collections.singletonList(port), gameFiles,
+                replaceFolder, throttled(progress));
         if (deleteStagingAfter) ModImporter.deleteTree(staging);
+        if (r.ok && r.replacedFolder != null) {   // replaced in place
+            String codeNote = ModStore.KIND_CODE.equals(r.kind) ? " Its code needs a build with mods, which starts by itself: the Mods section shows how far it is." : "";
+            String msg = "Replaced " + r.modName + ". It keeps its place in the list and its switch." + codeNote;
+            UI.post(() -> done.onDone(true, msg));
+            return;
+        }
         String name = r.modName;
         // installed with a record (its kit's, or the one of a port's install it was picked as): the same mod added before (before mod kits, as it is, or once
         // more) gives way to this one, which takes its place (PortInstall.merge)
@@ -222,6 +245,29 @@ public final class ModImportUi {
         UI.post(() -> done.onDone(end.ok, end.ok ? "Installed " + installed + with + (off ? ". It is off, as the one added before was." : ". It is on from the game's next start.")
                 + (took != null ? " It took the place of " + (took.equals(installed) ? "the one added before." : took + ".") : "")
                 + (ModStore.KIND_CODE.equals(end.kind) ? " Its code needs a build with mods, which starts by itself: the Mods section shows how far it is." : "") : end.error));
+    }
+
+    private static final int REPLACE = 0, ADD = 1, CANCEL = 2;
+
+    /** Asks on the main thread, waits on the calling worker thread: REPLACE, ADD or CANCEL (the dialog dismissed any other way, or the screen gone, is CANCEL) */
+    private static int askReplace(Activity a, String name) {
+        java.util.concurrent.CompletableFuture<Integer> f = new java.util.concurrent.CompletableFuture<>();
+        UI.post(() -> {
+            try {
+                if (a.isFinishing() || a.isDestroyed()) { f.complete(CANCEL); return; }
+                new android.app.AlertDialog.Builder(a)
+                        .setTitle("You already have " + name)
+                        .setMessage("Replace it with this one, or add this one as another mod? Replacing keeps its place in the list and its switch.")
+                        .setPositiveButton("Replace " + name, (d, w) -> f.complete(REPLACE))
+                        .setNeutralButton("Add as another", (d, w) -> f.complete(ADD))
+                        .setNegativeButton("Cancel", (d, w) -> f.complete(CANCEL))
+                        .setOnCancelListener(d -> f.complete(CANCEL))
+                        .show();
+            } catch (RuntimeException e) {
+                f.complete(CANCEL);
+            }
+        });
+        try { return f.get(); } catch (InterruptedException | java.util.concurrent.ExecutionException e) { return CANCEL; }
     }
 
     /**
