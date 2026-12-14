@@ -177,10 +177,11 @@ public final class ModImporterTest {
         // the rest: dev's positional recipe and game romfs (a mod port's install), and this runner's options for an import that replaces a mod
         List<String> pos = new java.util.ArrayList<>();
         String replace = null;
-        boolean fail = false, same = false;
+        boolean fail = false, msg = false, same = false;
         for (int i = 4; i < args.length; i++) {
             if (args[i].equals("--replace")) replace = args[++i];
             else if (args[i].equals("--fail")) fail = true;   // the progress callback throws once the copy has started: an import that ends in the middle
+            else if (args[i].equals("--msg")) msg = true;     // print the sentence the player reads at the end
             else if (args[i].equals("--same")) same = true;   // print the installed mod an import would meet by its name, import nothing
             else pos.add(args[i]);
         }
@@ -194,6 +195,7 @@ public final class ModImporterTest {
         File gameRomfs = pos.size() > 1 ? new File(pos.get(1)) : null;
         ModPort.GameFiles game = gameRomfs == null ? null : path -> { File f = new File(gameRomfs, path); return f.isFile() ? Files.readAllBytes(f.toPath()) : null; };
         ModImporter.Result r = ModImporter.importFrom(staging, modsRoot, titleId, displayName, null, ports, game, replace, progress);
+        if (msg) { System.out.println(r.message()); return; }
         if (!r.ok) { System.out.println("error: " + r.error); return; }
         System.out.println("ok: " + r.modName + " " + r.kind + (r.replacedFolder != null ? " replaced " + r.replacedFolder : ""));
     }
@@ -220,7 +222,7 @@ public final class ModImporterTest {
             args += ['--replace', replace]
         if mode == 'fail':
             args.append('--fail')
-        args += ['--same' for e in extra]   # extra: 'q' asks sameNameMod only
+        args += ['--msg' if e == 'msg' else '--same' for e in extra]   # extra: 'msg' prints the end sentence, 'q' asks sameNameMod only
         r = subprocess.run(['java', '-cp', str(self.classes), 'dev.peanuts.mods.ModImporterTest',
                              str(self.staging), str(self.mods_root), self.title, name] + args,
                             check=True, capture_output=True, text=True)
@@ -562,6 +564,30 @@ public final class ModImporterTest {
         self.fresh_staging({'romfs/new.bin': b'new'})
         self.run_import('Mid', replace='Mid')
         self.assertTrue(pack.is_file())   # the importer knows nothing of packs: no sweep on a replace
+
+    # davdxpx's review of #1241: the sentence said a replaced code mod's build "starts by itself" when the mod is switched off and none starts
+    def test_replaced_code_mod_that_is_off_says_no_build_starts(self):
+        self.install_old()   # Mid is off
+        self.fresh_staging({'exefs/subsdk1': b'code'})
+        out = self.run_import('Mid', replace='Mid', extra=['msg'])
+        self.assertTrue(out.startswith('Replaced Mid. It keeps its place in the list and its switch.'), out)
+        self.assertIn('switched off, so no build starts', out)
+        self.assertNotIn('starts by itself', out)
+
+    def test_replaced_code_mod_that_is_on_says_its_build_starts(self):
+        self.install_old()   # First is on
+        self.fresh_staging({'exefs/subsdk1': b'code'})
+        out = self.run_import('First', replace='First', extra=['msg'])
+        self.assertTrue(out.startswith('Replaced First.'), out)
+        self.assertIn('which starts by itself', out)
+
+    def test_new_code_mod_says_its_build_starts_and_a_files_mod_says_nothing_of_a_build(self):
+        self.fresh_staging({'exefs/subsdk1': b'code'})
+        out = self.run_import('Coder', extra=['msg'])
+        self.assertTrue(out.startswith("Installed Coder. It is on from the game's next start."), out)
+        self.assertIn('which starts by itself', out)
+        self.fresh_staging({'romfs/a.bin': b'a'})
+        self.assertEqual(self.run_import('Plain', extra=['msg']), "Installed Plain. It is on from the game's next start.")
 
     def test_add_as_another_is_unchanged_next_to_a_same_named_mod(self):
         self.install_old()
