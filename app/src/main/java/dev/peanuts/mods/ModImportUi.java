@@ -272,7 +272,7 @@ public final class ModImportUi {
                 if (a.isFinishing() || a.isDestroyed()) { f.complete(CANCEL); return; }
                 a.getApplication().registerActivityLifecycleCallbacks(gone);
                 f.whenComplete((v, e) -> UI.post(() -> a.getApplication().unregisterActivityLifecycleCallbacks(gone)));
-                android.app.AlertDialog d = new android.app.AlertDialog.Builder(a)
+                android.app.AlertDialog d = new dev.peanuts.ui.Sheet(a)
                         .setTitle("You already have " + name)
                         .setMessage("Replace it with this one, or add this one as another mod? Replacing keeps its place in the list and its switch.")
                         .setPositiveButton("Replace " + name, (x, w) -> f.complete(REPLACE))
