@@ -100,16 +100,6 @@ public final class ModImporter {
         return importFrom(staging, modsRoot, titleId, displayName, gameBuilds, null, null, replaceFolder, progress);
     }
 
-    /**
-     * The name an import would give the mod (the layout's own name, else the player's, else the folder's), null when the layout is not one this class takes
-     * (the import then says why). The name {@link #sameNameMod} looks for
-     */
-    public static String wantedName(File staging, String titleId, String displayName) {
-        Layout layout = detect(staging, titleId);
-        if (layout == null || layout.mismatchedTitleId != null) return null;
-        return preferredName(layout, null, staging, displayName);
-    }
-
     private static String preferredName(Layout layout, ModPort port, File staging, String displayName) {
         return port != null ? port.name : layout.suggestedName != null && !layout.suggestedName.isBlank() ? layout.suggestedName
                 : displayName != null && !displayName.isBlank() ? displayName : staging.getName();
